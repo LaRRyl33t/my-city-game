@@ -1,0 +1,106 @@
+require('dotenv').config();
+const express = require('express');
+const mongoose = require('mongoose');
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.static('public'));
+
+// --- Połączenie z MongoDB ---
+const MONGO_URI = process.env.MONGO_URI;
+mongoose.connect(MONGO_URI, {
+  useNewUrlParser: true,
+  useUnifiedTopology: true
+})
+.then(() => console.log("Connected to MongoDB"))
+.catch(err => console.error("MongoDB connection error:", err));
+
+// --- Schemat bazy danych ---
+const citySchema = new mongoose.Schema({
+  token: { type: String, unique: true },
+  name: String,
+  parks: { type: Number, default: 0 },
+  publicBuildings: { type: Number, default: 0 },
+  roads: { type: Number, default: 0 },
+  population: { type: Number, default: 0 }
+});
+const City = mongoose.model('City', citySchema);
+
+// --- HTTP Endpoints ---
+
+// Strona startowa
+app.get('/', (req, res) => {
+  res.sendFile(__dirname + '/public/index.html');
+});
+
+// API: Tworzenie nowego miasta
+app.get('/api/create', async (req, res) => {
+  const { name } = req.query;
+  if (!name) {
+    return res.status(400).json({ error: "Wpisz nazwę miasta" });
+  }
+  // generuj token
+  const token = Math.random().toString(36).substr(2, 8);
+  const city = new City({ name, token });
+  await city.save();
+  // wygeneruj linki
+  const links = {
+    addPark: `/add/park/${token}`,
+    addPublic: `/add/public/${token}`,
+    addRoad: `/add/road/${token}`,
+    view: `/city/${token}`
+  };
+  res.json({ token, links });
+});
+
+// API: Dodawanie rozbudowy
+app.get('/add/:type/:token', async (req, res) => {
+  const { type, token } = req.params;
+  const city = await City.findOne({ token });
+  if (!city) {
+    return res.status(404).send("Miasto nie znalezione");
+  }
+  // logika dodawania
+  if (type === 'park') {
+    city.parks += 1;
+    city.population += 10;  // np. każdy park dodaje 10 mieszkańców
+  } else if (type === 'public') {
+    city.publicBuildings += 1;
+    city.population += 50;
+  } else if (type === 'road') {
+    city.roads += 1;
+    city.population += 5;
+  } else {
+    return res.status(400).send("Nieznany typ rozbudowy");
+  }
+  await city.save();
+  // po dodaniu – przekieruj do widoku miasta
+  res.redirect(`/city/${token}`);
+});
+
+// Widok miasta
+app.get('/city/:token', async (req, res) => {
+  const { token } = req.params;
+  const city = await City.findOne({ token });
+  if (!city) {
+    return res.status(404).send("Miasto nie znalezione");
+  }
+  res.send(`
+    <h1>Miasto: ${city.name}</h1>
+    <p>Parki: ${city.parks}</p>
+    <p>Budynki publiczne: ${city.publicBuildings}</p>
+    <p>Drogi: ${city.roads}</p>
+    <p>Liczba mieszkańców: ${city.population}</p>
+    <p>
+      <a href="/add/park/${city.token}">Dodaj park</a><br>
+      <a href="/add/public/${city.token}">Dodaj budynek publiczny</a><br>
+      <a href="/add/road/${city.token}">Dodaj drogę</a><br>
+    </p>
+    <p><a href="/">Stwórz nowe miasto</a></p>
+  `);
+});
+
+// Uruchomienie serwera
+app.listen(PORT, () => {
+  console.log(`Server działa na porcie ${PORT}`);
+});
